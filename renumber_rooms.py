@@ -1,6 +1,7 @@
 # One-off: give the rooms their real hotel numbers. Run through "manage.py shell" (see the commands in the chat).
 #   - default is a DRY RUN: everything is done inside a transaction and rolled back at the end;
 #   - APPLY=1 keeps the changes, but only if the final check passes (otherwise it rolls back by itself).
+# The shown name is renewed too («غرفة 1» -> «غرفة 101»).
 # Rooms are linked to bookings by their internal id, never by the number, so renaming a room cannot move a booking.
 # Rooms numbered 44 and above (and anything else not in the map) are never touched.
 import csv
@@ -59,8 +60,8 @@ for old, new in MAP.items():
         room = by_number[old][0]
         if room.status == Room.OCCUPIED or Lease.objects.filter(room=room, status__in=[Lease.ACTIVE, Lease.RESERVED]).exists():
             stop(f"الغرفة {old} (ستصير {new}) عليها حجز قائم، ولا يمكن إيقافها. عالجه أولًا.")
-    if new in SUITES and by_number[old][0].name:
-        stop(f"الغرفة {old} لها اسم مكتوب ({by_number[old][0].name}). لن أكتب فوقه.")
+    if by_number[old][0].name not in ("", f"غرفة {old}"):
+        stop(f"الغرفة {old} لها اسم مكتوب خاص ({by_number[old][0].name}). لن أكتب فوقه.")
 
 untouched = [r.number for r in rooms if r.number not in MAP]
 print("\nغرف لن ألمسها:", ", ".join(untouched) or "لا يوجد")
@@ -75,7 +76,9 @@ try:
     with transaction.atomic():
         for old, new in MAP.items():
             room = Room.objects.get(pk=room_id_of_old[old])
-            name = f"سويت {new}" if new in SUITES else room.name
+            # the default name «غرفة 25» is typed into the room, so it would keep showing the old number: clear it (the screen then
+            # shows «غرفة <number>» by itself). A suite gets «سويت <number>».
+            name = f"سويت {new}" if new in SUITES else ""
             room_services.update_room(room, number=new, name=name, floor=room.floor, price=room.monthly_price,
                                       notes=room.notes, actor="system", nightly_price=room.nightly_price)
             room = Room.objects.get(pk=room.pk)
@@ -109,10 +112,10 @@ try:
         for old, new in MAP.items():
             room = Room.objects.get(pk=room_id_of_old[old])
             ids = sorted(l.number for l in Lease.objects.filter(room=room))
-            rows.append((old, new, room.pk, room.name or "-", room.status, room.hold or "-", len(ids), " ".join(ids) or "-"))
+            rows.append((old, new, room.pk, room.display_name, room.status, room.hold or "-", len(ids), " ".join(ids) or "-"))
         for number in NEW_GROUND:
             room = Room.objects.get(number=number)
-            rows.append(("جديدة", number, room.pk, room.name or "-", room.status, room.hold or "-", 0, "-"))
+            rows.append(("جديدة", number, room.pk, room.display_name, room.status, room.hold or "-", 0, "-"))
         if not APPLY:
             raise DryRun()
 except DryRun:
